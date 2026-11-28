@@ -181,6 +181,7 @@ function tpvmod_reorder_opcionales()
 function tpvmod_init_opcional_lines_from_dom()
 {
    var parentUid = '';
+   var parentQty = 0;
 
    tpvmod_line_rows().each(function() {
       var $row = $(this);
@@ -192,10 +193,17 @@ function tpvmod_init_opcional_lines_from_dom()
          $row.addClass('tpvmod-line-opcional');
          if(parentUid !== '')
             $row.attr('data-parent-uid', parentUid);
+         // Líneas ya guardadas: unidades = cantidad de la línea / cantidad del producto.
+         if(!$row.attr('data-opc-mult'))
+         {
+            var lineQty = parseFloat($row.find('[name^="cantidad_"]').val()) || 0;
+            $row.attr('data-opc-mult', parentQty > 0 ? Math.max(1, Math.round(lineQty / parentQty)) : 1);
+         }
       }
       else
       {
          parentUid = tpvmod_assign_line_uid($row);
+         parentQty = parseFloat($row.find('[name^="cantidad_"]').val()) || 0;
       }
    });
 
@@ -209,12 +217,13 @@ function tpvmod_sync_opcional_quantities(parentLineNum)
    if(!parentUid)
       return;
 
-   var qty = $('#cantidad_'+parentLineNum).val();
+   var qty = parseFloat($('#cantidad_'+parentLineNum).val()) || 0;
    tpvmod_line_rows()
       .filter('.tpvmod-line-opcional[data-parent-uid="'+parentUid+'"]')
       .each(function() {
          var opNum = $(this).attr('id').replace('linea_', '');
-         $('#cantidad_'+opNum).val(qty);
+         var mult = parseInt($(this).attr('data-opc-mult'), 10) || 1;
+         $('#cantidad_'+opNum).val(qty * mult);
       });
 }
 
@@ -232,8 +241,9 @@ function tpvmod_bind_opcional_quantity_sync()
    });
 }
 
-function tpvmod_add_opcional_linea(parentUid, opcional, cantidad, codimpuesto, ivaArticulo)
+function tpvmod_add_opcional_linea(parentUid, opcional, cantidad, codimpuesto, ivaArticulo, mult)
 {
+   mult = parseInt(mult, 10) || 1;
    var ctx = tpvmod_get_parent_line_context_by_uid(parentUid);
    if(!ctx)
       return;
@@ -258,7 +268,7 @@ function tpvmod_add_opcional_linea(parentUid, opcional, cantidad, codimpuesto, i
             '
       : '';
 
-   var lineHtml = "<tr id=\"linea_"+numlineas+"\" class=\"tpvmod-line-opcional\" data-parent-uid=\""+parentUid+"\" data-opcional-id=\""+(opcional.id || '')+"\" data-grupo-id=\""+grupoId+"\""+adHocAttr+">\n\
+   var lineHtml = "<tr id=\"linea_"+numlineas+"\" class=\"tpvmod-line-opcional\" data-parent-uid=\""+parentUid+"\" data-opcional-id=\""+(opcional.id || '')+"\" data-grupo-id=\""+grupoId+"\" data-opc-mult=\""+mult+"\""+adHocAttr+">\n\
          <td><input type=\"hidden\" name=\"referencia_"+numlineas+"\" value=\"\"/>\n\
             <input type=\"hidden\" name=\"idlinea_"+numlineas+"\" value=\"-1\"/>\n\
             <input type=\"hidden\" name=\"tpvmod_opcional_id_"+numlineas+"\" value=\""+(opcional.id || '')+"\"/>\n\
@@ -558,15 +568,42 @@ function tpvmod_get_parent_line_context_by_uid(parentUid)
 }
 
 /** Botón de un opcional: deshabilitado o sugerido según las reglas del configurador. */
-function tpvmod_opcional_boton(parentUid, op, extraClass)
+/**
+ * Botón completo de un opcional: deshabilitado o sugerido según las reglas del
+ * configurador y, si admite más de una unidad, con su campo de cantidad.
+ */
+function tpvmod_opcional_boton(parentUid, op, extraClass, extraHtml)
 {
+   var id = parseInt(op.id, 10);
    var off = op.deshabilitado === true;
+   var max = parseInt(op.cantidad_max, 10) || 1;
+   var min = Math.max(1, parseInt(op.cantidad_min, 10) || 1);
    var html = '<button type="button" class="list-group-item'+extraClass+(off ? ' disabled' : '')+'"'
-      + (off ? ' disabled aria-disabled="true"' : ' onclick="tpvmod_pick_opcional(\''+parentUid+'\', '+parseInt(op.id, 10)+');"')
+      + (off ? ' disabled aria-disabled="true"' : ' onclick="tpvmod_pick_opcional(\''+parentUid+'\', '+id+');"')
+      + (max > 1 ? ' style="flex:1;margin-bottom:0;"' : '')
       + '><strong>'+tpvmod_escape_html(op.descripcion || op.codigo || '')+'</strong>';
    if(op.preseleccionado === true)
       html += ' <span class="label label-default">sugerido</span>';
-   return html;
+   html += (extraHtml || '') + '<span class="pull-right">'+tpvmod_format_precio(op.precio)+'</span></button>';
+
+   if(max <= 1)
+      return html;
+
+   return '<div class="tpvmod-opc-fila" style="display:flex;gap:6px;align-items:center;margin-bottom:2px;">'
+      + '<input type="number" class="form-control input-sm" style="width:5em;" id="tpvmod_opc_cant_'+id+'"'
+      + ' min="'+min+'" max="'+max+'" value="'+min+'" aria-label="Unidades"'+(off ? ' disabled' : '')+'/>'
+      + html + '</div>';
+}
+
+/** Unidades elegidas en el modal para un opcional (1 si no admite más). */
+function tpvmod_cantidad_elegida(opcional)
+{
+   var max = parseInt(opcional.cantidad_max, 10) || 1;
+   var min = Math.max(1, parseInt(opcional.cantidad_min, 10) || 1);
+   var val = parseInt($('#tpvmod_opc_cant_'+parseInt(opcional.id, 10)).val(), 10);
+   if(isNaN(val))
+      val = min;
+   return Math.min(max, Math.max(min, val));
 }
 
 function tpvmod_render_opcionales_modal(payload, parentUid)
@@ -598,6 +635,8 @@ function tpvmod_render_opcionales_modal(payload, parentUid)
          html += ' <small class="label label-warning">obligatorio</small>';
       if(grupo.exclusivo)
          html += ' <small class="label label-info">elige uno</small>';
+      if(grupo.cantidad_max)
+         html += ' <small class="label label-default">'+(parseInt(grupo.cantidad_min, 10) || 0)+'–'+parseInt(grupo.cantidad_max, 10)+' uds.</small>';
       html += '</h5><div class="list-group">';
 
       var selectedInGrupo = tpvmod_get_selected_grupo_opcional(parentUid, String(grupo.id));
@@ -610,11 +649,8 @@ function tpvmod_render_opcionales_modal(payload, parentUid)
 
          available++;
          var activeClass = (selectedInGrupo === String(op.id)) ? ' list-group-item-info' : '';
-         html += tpvmod_opcional_boton(parentUid, op, activeClass);
-         if(selectedInGrupo === String(op.id))
-            html += ' <span class="label label-success">actual</span>';
-         html += '<span class="pull-right">'+tpvmod_format_precio(op.precio)+'</span>'
-            + '</button>';
+         html += tpvmod_opcional_boton(parentUid, op, activeClass,
+            selectedInGrupo === String(op.id) ? ' <span class="label label-success">actual</span>' : '');
       }
 
       html += '</div></div>';
@@ -630,9 +666,7 @@ function tpvmod_render_opcionales_modal(payload, parentUid)
             continue;
 
          available++;
-         html += tpvmod_opcional_boton(parentUid, suelto, '')
-            + '<span class="pull-right">'+tpvmod_format_precio(suelto.precio)+'</span>'
-            + '</button>';
+         html += tpvmod_opcional_boton(parentUid, suelto, '', '');
       }
       html += '</div></div>';
    }
@@ -675,7 +709,7 @@ function tpvmod_seleccion_linea(parentUid)
          var opcionalId = parseInt($(this).attr('data-opcional-id') || '0', 10);
          var grupoId = parseInt($(this).attr('data-grupo-id') || '0', 10) || 0;
          if(opcionalId > 0)
-            sel['sel['+grupoId+'_'+opcionalId+']'] = 1;
+            sel['sel['+grupoId+'_'+opcionalId+']'] = parseInt($(this).attr('data-opc-mult'), 10) || 1;
       });
    return sel;
 }
@@ -728,7 +762,9 @@ function tpvmod_pick_opcional(parentUid, opcionalId)
    if(opcional.grupo_id && opcional.grupo_exclusivo)
       tpvmod_remove_opcional_in_grupo(parentUid, String(opcional.grupo_id));
 
-   tpvmod_add_opcional_linea(parentUid, opcional, ctx.cantidad, ctx.codimpuesto, ctx.ivaArticulo);
+   // La línea del opcional lleva sus unidades × la cantidad del producto.
+   var mult = tpvmod_cantidad_elegida(opcional);
+   tpvmod_add_opcional_linea(parentUid, opcional, (parseFloat(ctx.cantidad) || 1) * mult, ctx.codimpuesto, ctx.ivaArticulo, mult);
    tpvmod_reorder_opcionales();
    tpvmod_renumber_lineas();
    recalcular();

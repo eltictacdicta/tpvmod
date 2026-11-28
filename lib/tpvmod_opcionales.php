@@ -294,6 +294,7 @@ function tpvmod_payload_desde_configurador(array $resultado, string $codfamilia)
             'cantidad_max' => (int) $o['cantidad_max'],
         ];
     };
+    // Rango de unidades del grupo, para mostrarlo en el modal (CFG-26).
 
     $grupos = [];
     foreach ($resultado['grupos'] ?? [] as $g) {
@@ -315,6 +316,8 @@ function tpvmod_payload_desde_configurador(array $resultado, string $codfamilia)
             'exclusivo' => (bool) $g['exclusivo'],
             'obligatorio' => (bool) $g['obligatorio'],
             'deshabilitado' => (bool) $g['deshabilitado'],
+            'cantidad_min' => $g['cantidad_min'] ?? null,
+            'cantidad_max' => $g['cantidad_max'] ?? null,
             'opcionales' => $opcionales,
         ];
     }
@@ -475,11 +478,13 @@ function tpvmod_validate_obligatorios_post(array $post): array
     $productRefs = [];
     $selections = [];
     $currentRef = null;
+    $currentQty = 0.0;
 
     for ($i = 1; $i <= $numlineas; $i++) {
         $ref = trim((string) ($post['referencia_' . $i] ?? ''));
         if ($ref !== '') {
             $currentRef = $ref;
+            $currentQty = (float) str_replace(',', '.', (string) ($post['cantidad_' . $i] ?? '0'));
             if (!isset($productRefs[$ref])) {
                 $productRefs[$ref] = true;
                 $selections[$ref] = ['grupos' => [], 'sueltos' => []];
@@ -523,26 +528,28 @@ function tpvmod_validate_obligatorios_post(array $post): array
             $productRefs[$parentRef] = true;
         }
 
+        // Unidades del opcional = cantidad de su línea / cantidad del producto.
+        $lineQty = (float) str_replace(',', '.', (string) ($post['cantidad_' . $i] ?? '0'));
+        $unidades = $currentQty > 0 ? max(1, (int) round($lineQty / $currentQty)) : 1;
         if ($grupoId > 0) {
-            $selections[$parentRef]['grupos'][$grupoId][$opcionalId] = true;
+            $selections[$parentRef]['grupos'][$grupoId][$opcionalId] = $unidades;
         } else {
-            $selections[$parentRef]['sueltos'][$opcionalId] = true;
+            $selections[$parentRef]['sueltos'][$opcionalId] = $unidades;
         }
     }
 
-    // El TPV no lleva cantidad por opcional (la línea sigue a la del producto):
-    // se validan obligatorios, exclusivos y reglas, no rangos de cantidad.
-    $codigos = ['obligatorio_sin_elegir', 'exclusivo_multiple', 'no_disponible'];
+    // Las unidades de cada opcional salen de su línea (CFG-26): se validan también los rangos.
+    $codigos = ['obligatorio_sin_elegir', 'exclusivo_multiple', 'no_disponible', 'cantidad_fuera_de_rango', 'cantidad_grupo_fuera_de_rango'];
     $errors = [];
     foreach (array_keys($productRefs) as $referencia) {
         $seleccion = [];
         foreach ($selections[$referencia]['grupos'] ?? [] as $grupoId => $opcionales) {
-            foreach (array_keys($opcionales) as $opcionalId) {
-                $seleccion[] = ['id_grupo' => (int) $grupoId, 'id_opcional' => (int) $opcionalId, 'cantidad' => 1];
+            foreach ($opcionales as $opcionalId => $unidades) {
+                $seleccion[] = ['id_grupo' => (int) $grupoId, 'id_opcional' => (int) $opcionalId, 'cantidad' => (int) $unidades];
             }
         }
-        foreach (array_keys($selections[$referencia]['sueltos'] ?? []) as $opcionalId) {
-            $seleccion[] = ['id_grupo' => 0, 'id_opcional' => (int) $opcionalId, 'cantidad' => 1];
+        foreach ($selections[$referencia]['sueltos'] ?? [] as $opcionalId => $unidades) {
+            $seleccion[] = ['id_grupo' => 0, 'id_opcional' => (int) $opcionalId, 'cantidad' => (int) $unidades];
         }
 
         $payload = tpvmod_opcionales_for_articulo((string) $referencia, 0.0, null, null, $seleccion);

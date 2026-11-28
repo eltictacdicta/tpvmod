@@ -77,13 +77,12 @@ final class TpvmodConfiguradorTest extends TestCase
         $this->assertSame([], tpvmod_seleccion_desde_request('no-array'));
     }
 
-    public function test_server_validation_runs_through_the_engine_and_ignores_quantity_ranges(): void
+    public function test_server_validation_runs_through_the_engine(): void
     {
         $src = (string) file_get_contents(FS_FOLDER . '/plugins/tpvmod/lib/tpvmod_opcionales.php');
-        $start = (int) strpos($src, 'function tpvmod_validate_obligatorios_post');
-        $body = substr($src, $start);
+        $body = substr($src, (int) strpos($src, 'function tpvmod_validate_obligatorios_post'));
 
-        $this->assertStringContainsString("['obligatorio_sin_elegir', 'exclusivo_multiple', 'no_disponible']", $body);
+        $this->assertStringContainsString("['obligatorio_sin_elegir', 'exclusivo_multiple', 'no_disponible', 'cantidad_fuera_de_rango', 'cantidad_grupo_fuera_de_rango']", $body);
         $this->assertStringContainsString('tpvmod_opcionales_for_articulo((string) $referencia, 0.0, null, null, $seleccion)', $body);
     }
 
@@ -94,5 +93,38 @@ final class TpvmodConfiguradorTest extends TestCase
         $this->assertStringContainsString('tpvmod_seleccion_linea(parentUid)', $js);
         $this->assertMatchesRegularExpression('/function tpvmod_pick_opcional[\s\S]*?tpvmod_refrescar_opcionales_modal\(parentUid\);/', $js);
         $this->assertStringContainsString("off ? ' disabled aria-disabled=\"true\"'", $js);
+    }
+
+    public function test_units_per_option_are_line_quantity_over_product_quantity(): void
+    {
+        $src = (string) file_get_contents(FS_FOLDER . '/plugins/tpvmod/lib/tpvmod_opcionales.php');
+        $body = substr($src, (int) strpos($src, 'function tpvmod_validate_obligatorios_post'));
+
+        $this->assertStringContainsString('max(1, (int) round($lineQty / $currentQty))', $body);
+        $this->assertStringContainsString("'cantidad_grupo_fuera_de_rango'", $body, 'ranges are validated when saving');
+    }
+
+    public function test_modal_asks_units_and_lines_keep_a_multiplier(): void
+    {
+        $js = (string) file_get_contents(FS_FOLDER . '/plugins/tpvmod/view/js/tpvmod.js');
+
+        $this->assertStringContainsString('id="tpvmod_opc_cant_', $js);
+        $this->assertStringContainsString('data-opc-mult', $js);
+        $this->assertStringContainsString("$('#cantidad_'+opNum).val(qty * mult);", $js, 'product quantity changes keep the units');
+        $this->assertStringContainsString('Math.round(lineQty / parentQty)', $js, 'saved documents recover their units');
+        $this->assertStringContainsString("sel['sel['+grupoId+'_'+opcionalId+']'] = parseInt($(this).attr('data-opc-mult'), 10) || 1;", $js);
+    }
+
+    public function test_group_unit_range_reaches_the_payload(): void
+    {
+        $payload = tpvmod_payload_desde_configurador([
+            'grupos' => [['id' => 5, 'codigo' => 'B', 'codigo_externo' => null, 'nombre' => 'Baldas', 'exclusivo' => true,
+                'visible' => true, 'obligatorio' => true, 'deshabilitado' => false, 'cantidad_min' => 1, 'cantidad_max' => 6,
+                'opcionales' => [$this->nodo(51, 'A', ['cantidad_max' => 6])]]],
+            'sueltos' => [],
+        ], '');
+
+        $this->assertSame([1, 6], [$payload['grupos'][0]['cantidad_min'], $payload['grupos'][0]['cantidad_max']]);
+        $this->assertSame(6, $payload['grupos'][0]['opcionales'][0]['cantidad_max']);
     }
 }
