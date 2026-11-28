@@ -381,9 +381,7 @@ final class TpvmodOpcionalRapidoTest extends TestCase
 
         $opcional = $this->makeOpcionalDouble(['new_codigo' => 'OPC0009', 'new_id' => 12]);
         $relation = $this->makeRelationDouble();
-        $familyRelation = $this->makeFamilyRelationDouble();
-        $opcional->familyRelation = $familyRelation;
-        $models = $this->modelsFactory($opcional, $relation, $familyRelation, [], 'DEF');
+        $models = $this->modelsFactory($opcional, $relation, [], 'DEF');
 
         $ctrl = $this->makeControllerDouble(true);
 
@@ -442,15 +440,13 @@ final class TpvmodOpcionalRapidoTest extends TestCase
     {
         $opcional = $this->makeOpcionalDouble();
         $relation = $this->makeRelationDouble();
-        $familyRelation = $this->makeFamilyRelationDouble();
-        $opcional->familyRelation = $familyRelation;
 
         $result = tpvmod_opcionales_ajax_persist(
             $this->normalizedData('Toallero', 'fijo', 3.0, null),
             'REF1',
             'producto',
             '',
-            $this->modelsFactory($opcional, $relation, $familyRelation, [[
+            $this->modelsFactory($opcional, $relation, [[
                 'id' => 7,
                 'codigo' => 'OPC0007',
                 'nombre' => ' Toallero ',
@@ -475,15 +471,13 @@ final class TpvmodOpcionalRapidoTest extends TestCase
     {
         $opcional = $this->makeOpcionalDouble(['new_codigo' => 'OPC0009', 'new_id' => 12]);
         $relation = $this->makeRelationDouble();
-        $familyRelation = $this->makeFamilyRelationDouble();
-        $opcional->familyRelation = $familyRelation;
 
         $result = tpvmod_opcionales_ajax_persist(
             $this->normalizedData('Toallero', 'fijo', 12.5, null),
             'REF1',
             'producto',
             '',
-            $this->modelsFactory($opcional, $relation, $familyRelation, [[
+            $this->modelsFactory($opcional, $relation, [[
                 'id' => 7,
                 'codigo' => 'OPC0007',
                 'nombre' => ' Toallero ',
@@ -507,15 +501,13 @@ final class TpvmodOpcionalRapidoTest extends TestCase
     {
         $opcional = $this->makeOpcionalDouble(['new_codigo' => 'OPC0009', 'new_id' => 12]);
         $relation = $this->makeRelationDouble();
-        $familyRelation = $this->makeFamilyRelationDouble();
-        $opcional->familyRelation = $familyRelation;
 
         $result = tpvmod_opcionales_ajax_persist(
             $this->normalizedData('Toallero', 'fijo', 12.5, null),
             'REF1',
             'producto',
             '',
-            $this->modelsFactory($opcional, $relation, $familyRelation, [], 'DEF')
+            $this->modelsFactory($opcional, $relation, [], 'DEF')
         );
 
         $this->assertTrue($result['ok']);
@@ -527,22 +519,20 @@ final class TpvmodOpcionalRapidoTest extends TestCase
         $this->assertSame(0, $opcional->porcentajeListaCalls);
         $this->assertSame(1, $relation->addCalls);
         $this->assertSame(['REF1', 12, false], $relation->addArgs);
-        $this->assertSame(0, $opcional->familiaOnlyCalls);
+        $this->assertSame(0, $opcional->familiaCalls);
     }
 
     public function testPersistCreatesPercentageOpcionalWithPercentageParity(): void
     {
         $opcional = $this->makeOpcionalDouble(['new_codigo' => 'OPC0010', 'new_id' => 13]);
         $relation = $this->makeRelationDouble();
-        $familyRelation = $this->makeFamilyRelationDouble();
-        $opcional->familyRelation = $familyRelation;
 
         $result = tpvmod_opcionales_ajax_persist(
             $this->normalizedData('Grabado', 'porcentaje', 0.0, 10.0),
             'REF1',
             'producto',
             '',
-            $this->modelsFactory($opcional, $relation, $familyRelation, [], 'DEF')
+            $this->modelsFactory($opcional, $relation, [], 'DEF')
         );
 
         $this->assertTrue($result['ok']);
@@ -551,42 +541,53 @@ final class TpvmodOpcionalRapidoTest extends TestCase
         $this->assertSame(['DEF', 10.0], $opcional->porcentajeListaArgs);
     }
 
-    public function testPersistFamiliaTargetLinksFamilyOnlyWithoutPropagation(): void
+    public function testPersistFamiliaTargetAssignsTheFamilyArticles(): void
     {
         $opcional = $this->makeOpcionalDouble(['new_codigo' => 'OPC0011', 'new_id' => 14]);
         $relation = $this->makeRelationDouble();
-        $familyRelation = $this->makeFamilyRelationDouble();
-        $opcional->familyRelation = $familyRelation;
 
         $result = tpvmod_opcionales_ajax_persist(
             $this->normalizedData('Toallero', 'fijo', 5.0, null),
             'REF1',
             'familia',
             'FAM01',
-            $this->modelsFactory($opcional, $relation, $familyRelation, [], 'DEF')
+            $this->modelsFactory($opcional, $relation, [], 'DEF')
         );
 
         $this->assertTrue($result['ok']);
-        $this->assertSame(1, $opcional->familiaOnlyCalls);
-        $this->assertSame(['FAM01'], $opcional->familiaOnlyArgs);
-        $this->assertSame(0, $opcional->familiaCalls);
-        $this->assertSame(1, $familyRelation->addCalls);
+        $this->assertSame(1, $opcional->familiaCalls, 'the family target assigns the family articles');
+        $this->assertSame(['FAM01'], $opcional->familiaArgs);
         $this->assertSame(0, $relation->addCalls);
+    }
+
+    public function testPersistFamiliaTargetFailsWhenSomeArticleCannotBeAssigned(): void
+    {
+        $opcional = $this->makeOpcionalDouble(['new_codigo' => 'OPC0011', 'new_id' => 14, 'familia_fallos' => 1]);
+        $relation = $this->makeRelationDouble();
+
+        $result = tpvmod_opcionales_ajax_persist(
+            $this->normalizedData('Toallero', 'fijo', 5.0, null),
+            'REF1',
+            'familia',
+            'FAM01',
+            $this->modelsFactory($opcional, $relation, [], 'DEF')
+        );
+
+        $this->assertFalse($result['ok']);
+        $this->assertNotSame([], $result['errors']);
     }
 
     public function testPersistRetryExhaustionFailsWithoutSaving(): void
     {
         $opcional = $this->makeOpcionalDouble(['existing_codigos' => ['OPC0001', 'OPC0002', 'OPC0003', 'OPC0004', 'OPC0005']]);
         $relation = $this->makeRelationDouble();
-        $familyRelation = $this->makeFamilyRelationDouble();
-        $opcional->familyRelation = $familyRelation;
 
         $result = tpvmod_opcionales_ajax_persist(
             $this->normalizedData('Toallero', 'fijo', 5.0, null),
             'REF1',
             'producto',
             '',
-            $this->modelsFactory($opcional, $relation, $familyRelation, [], 'DEF')
+            $this->modelsFactory($opcional, $relation, [], 'DEF')
         );
 
         $this->assertFalse($result['ok']);
@@ -600,15 +601,13 @@ final class TpvmodOpcionalRapidoTest extends TestCase
     {
         $opcional = $this->makeOpcionalDouble(['new_codigo' => 'OPC0020', 'new_id' => 20]);
         $relation = $this->makeRelationDouble(['add_result' => false]);
-        $familyRelation = $this->makeFamilyRelationDouble();
-        $opcional->familyRelation = $familyRelation;
 
         $result = tpvmod_opcionales_ajax_persist(
             $this->normalizedData('Toallero', 'fijo', 5.0, null),
             'REF1',
             'producto',
             '',
-            $this->modelsFactory($opcional, $relation, $familyRelation, [], 'DEF')
+            $this->modelsFactory($opcional, $relation, [], 'DEF')
         );
 
         $this->assertFalse($result['ok']);
@@ -620,15 +619,13 @@ final class TpvmodOpcionalRapidoTest extends TestCase
     {
         $opcional = $this->makeOpcionalDouble(['new_codigo' => 'OPC0021', 'new_id' => 21, 'parity_ok' => false]);
         $relation = $this->makeRelationDouble();
-        $familyRelation = $this->makeFamilyRelationDouble();
-        $opcional->familyRelation = $familyRelation;
 
         $result = tpvmod_opcionales_ajax_persist(
             $this->normalizedData('Toallero', 'fijo', 5.0, null),
             'REF1',
             'producto',
             '',
-            $this->modelsFactory($opcional, $relation, $familyRelation, [], 'DEF')
+            $this->modelsFactory($opcional, $relation, [], 'DEF')
         );
 
         $this->assertFalse($result['ok']);
@@ -693,12 +690,11 @@ final class TpvmodOpcionalRapidoTest extends TestCase
     /**
      * @param list<array<string, mixed>> $candidates
      */
-    private function modelsFactory(object $opcional, object $relation, object $familyRelation, array $candidates, string $lista): callable
+    private function modelsFactory(object $opcional, object $relation, array $candidates, string $lista): callable
     {
         return static fn (): array => [
             'opcional' => $opcional,
             'relation' => $relation,
-            'familyRelation' => $familyRelation,
             'candidates' => $candidates,
             'lista' => $lista,
         ];
@@ -722,12 +718,10 @@ final class TpvmodOpcionalRapidoTest extends TestCase
             public int $saveCalls = 0;
             public int $precioListaCalls = 0;
             public int $porcentajeListaCalls = 0;
-            public int $familiaOnlyCalls = 0;
             public int $familiaCalls = 0;
             public array $precioListaArgs = [];
             public array $porcentajeListaArgs = [];
-            public array $familiaOnlyArgs = [];
-            public $familyRelation = null;
+            public array $familiaArgs = [];
 
             /** @param array<string, mixed> $options */
             public function __construct(private array $options)
@@ -770,22 +764,12 @@ final class TpvmodOpcionalRapidoTest extends TestCase
                 return (bool) ($this->options['parity_ok'] ?? true);
             }
 
-            public function add_familia_only($codfamilia): bool
-            {
-                $this->familiaOnlyCalls++;
-                $this->familiaOnlyArgs = [$codfamilia];
-                if ($this->familyRelation) {
-                    $this->familyRelation->add($this->id, $codfamilia);
-                }
-
-                return true;
-            }
-
-            public function add_familia($codfamilia): bool
+            public function add_familia($codfamilia): array
             {
                 $this->familiaCalls++;
+                $this->familiaArgs = [$codfamilia];
 
-                return true;
+                return ['articulos' => 3, 'fallos' => (int) ($this->options['familia_fallos'] ?? 0)];
             }
 
             /** @return list<string> */
@@ -820,17 +804,4 @@ final class TpvmodOpcionalRapidoTest extends TestCase
         };
     }
 
-    private function makeFamilyRelationDouble(): object
-    {
-        return new class() {
-            public int $addCalls = 0;
-
-            public function add($id_opcional, $codfamilia): bool
-            {
-                $this->addCalls++;
-
-                return true;
-            }
-        };
-    }
 }

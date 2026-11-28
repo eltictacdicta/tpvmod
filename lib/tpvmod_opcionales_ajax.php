@@ -207,7 +207,6 @@ function tpvmod_opcionales_ajax_opcional_payload(object|array $opcional): array
 function tpvmod_opcionales_ajax_default_models(string $referencia, string $nombre): array
 {
     require_once FS_FOLDER . '/plugins/catalogo_core/model/core/catalogo_opcional.php';
-    require_once FS_FOLDER . '/plugins/catalogo_core/model/core/catalogo_opcional_familia.php';
     require_once FS_FOLDER . '/plugins/catalogo_core/model/core/catalogo_opcional_precio.php';
     require_once FS_FOLDER . '/plugins/catalogo_core/model/core/catalogo_articulo_opcional.php';
 
@@ -224,7 +223,6 @@ function tpvmod_opcionales_ajax_default_models(string $referencia, string $nombr
     return [
         'opcional' => $opcional,
         'relation' => new \FSFramework\model\catalogo_articulo_opcional(),
-        'familyRelation' => new \FSFramework\model\catalogo_opcional_familia(),
         'candidates' => $candidates,
         'lista' => tpvmod_default_lista_precio(),
     ];
@@ -326,12 +324,12 @@ function tpvmod_opcionales_ajax_persist(
     }
 
     if ($target === 'familia') {
-        /// Link the family only, never propagate to its articles (OD-7).
-        $associated = $opcional->add_familia_only($codfamilia);
-        if ($associated === false) {
+        /// There is no optional-family relation: assign it to every article of the family.
+        $associated = $opcional->add_familia($codfamilia);
+        if (!is_array($associated) || ($associated['fallos'] ?? 0) > 0) {
             return [
                 'ok' => false,
-                'errors' => ['El opcional se guardó, pero no se pudo asociar a la familia.'],
+                'errors' => ['El opcional se guardó, pero no se pudo asignar a todos los artículos de la familia.'],
                 'opcional' => null,
             ];
         }
