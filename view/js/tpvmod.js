@@ -557,6 +557,18 @@ function tpvmod_get_parent_line_context_by_uid(parentUid)
    };
 }
 
+/** Botón de un opcional: deshabilitado o sugerido según las reglas del configurador. */
+function tpvmod_opcional_boton(parentUid, op, extraClass)
+{
+   var off = op.deshabilitado === true;
+   var html = '<button type="button" class="list-group-item'+extraClass+(off ? ' disabled' : '')+'"'
+      + (off ? ' disabled aria-disabled="true"' : ' onclick="tpvmod_pick_opcional(\''+parentUid+'\', '+parseInt(op.id, 10)+');"')
+      + '><strong>'+tpvmod_escape_html(op.descripcion || op.codigo || '')+'</strong>';
+   if(op.preseleccionado === true)
+      html += ' <span class="label label-default">sugerido</span>';
+   return html;
+}
+
 function tpvmod_render_opcionales_modal(payload, parentUid)
 {
    payload = tpvmod_normalize_opcionales_payload(payload);
@@ -598,8 +610,7 @@ function tpvmod_render_opcionales_modal(payload, parentUid)
 
          available++;
          var activeClass = (selectedInGrupo === String(op.id)) ? ' list-group-item-info' : '';
-         html += '<button type="button" class="list-group-item'+activeClass+'" onclick="tpvmod_pick_opcional(\''+parentUid+'\', '+op.id+');">'
-            + '<strong>'+tpvmod_escape_html(op.descripcion || op.codigo || '')+'</strong>';
+         html += tpvmod_opcional_boton(parentUid, op, activeClass);
          if(selectedInGrupo === String(op.id))
             html += ' <span class="label label-success">actual</span>';
          html += '<span class="pull-right">'+tpvmod_format_precio(op.precio)+'</span>'
@@ -619,8 +630,7 @@ function tpvmod_render_opcionales_modal(payload, parentUid)
             continue;
 
          available++;
-         html += '<button type="button" class="list-group-item" onclick="tpvmod_pick_opcional(\''+parentUid+'\', '+suelto.id+');">'
-            + '<strong>'+tpvmod_escape_html(suelto.descripcion || suelto.codigo || '')+'</strong>'
+         html += tpvmod_opcional_boton(parentUid, suelto, '')
             + '<span class="pull-right">'+tpvmod_format_precio(suelto.precio)+'</span>'
             + '</button>';
       }
@@ -648,26 +658,43 @@ function tpvmod_show_opcionales_modal(parentUid)
    $('#tpvmod_opcionales_list').html('<p class="text-muted"><i class="fa fa-spinner fa-spin"></i> Cargando opcionales...</p>');
    $('#modal_opcionales').modal('show');
 
-   var cacheKey = ctx.ref+'|'+ctx.pvp;
-   if(tpvmod_opcionales_cache[cacheKey])
-   {
-      tpvmod_opcionales_modal_data = tpvmod_opcionales_cache[cacheKey];
-      tpvmod_store_obligatorios_requirements(ctx.ref, tpvmod_opcionales_modal_data);
-      tpvmod_render_opcionales_modal(tpvmod_opcionales_modal_data, parentUid);
-      return false;
-   }
+   tpvmod_refrescar_opcionales_modal(parentUid);
+   return false;
+}
 
-   $.getJSON(tpv_url, {
+/**
+ * Selección actual de una línea de producto en el formato del configurador
+ * (sel[<id_grupo>_<id_opcional>]=1): las reglas dependen de lo ya elegido.
+ */
+function tpvmod_seleccion_linea(parentUid)
+{
+   var sel = {};
+   tpvmod_line_rows()
+      .filter('.tpvmod-line-opcional[data-parent-uid="'+parentUid+'"]')
+      .each(function() {
+         var opcionalId = parseInt($(this).attr('data-opcional-id') || '0', 10);
+         var grupoId = parseInt($(this).attr('data-grupo-id') || '0', 10) || 0;
+         if(opcionalId > 0)
+            sel['sel['+grupoId+'_'+opcionalId+']'] = 1;
+      });
+   return sel;
+}
+
+/** Pide al servidor los opcionales evaluados con la selección actual y repinta el modal. */
+function tpvmod_refrescar_opcionales_modal(parentUid)
+{
+   var ctx = tpvmod_get_parent_line_context_by_uid(parentUid);
+   if(!ctx || !ctx.ref)
+      return;
+
+   $.getJSON(tpv_url, $.extend({
       opcionales_articulo: ctx.ref,
       pvp: ctx.pvp
-   }, function(opcionales) {
-      tpvmod_opcionales_cache[cacheKey] = tpvmod_normalize_opcionales_payload(opcionales);
-      tpvmod_opcionales_modal_data = tpvmod_opcionales_cache[cacheKey];
+   }, tpvmod_seleccion_linea(parentUid)), function(opcionales) {
+      tpvmod_opcionales_modal_data = tpvmod_normalize_opcionales_payload(opcionales);
       tpvmod_store_obligatorios_requirements(ctx.ref, tpvmod_opcionales_modal_data);
       tpvmod_render_opcionales_modal(tpvmod_opcionales_modal_data, parentUid);
    });
-
-   return false;
 }
 
 var tpvmod_opcionales_modal_data = {grupos: [], sueltos: []};
@@ -706,7 +733,7 @@ function tpvmod_pick_opcional(parentUid, opcionalId)
    tpvmod_renumber_lineas();
    recalcular();
    tpvmod_init_lineas_sortable();
-   tpvmod_render_opcionales_modal(tpvmod_opcionales_modal_data, parentUid);
+   tpvmod_refrescar_opcionales_modal(parentUid);
    tpvmod_refresh_obligatorio_warnings();
 }
 

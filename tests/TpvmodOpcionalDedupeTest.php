@@ -101,12 +101,18 @@ final class TpvmodOpcionalDedupeTest extends TestCase
     public function test_normalized_quick_create_input_carries_no_removed_group_key(): void
     {
         $src = $this->source('lib/tpvmod_opcionales.php');
+        // Scoped to the quick-create builders: the configurator selection
+        // (configurador-opcionales CFG-13) legitimately uses id_grupo.
+        $start = (int) strpos($src, 'function tpvmod_normalize_opcional_input');
+        $end = (int) strpos($src, 'function tpvmod_articulo_codfamilia');
+        $this->assertGreaterThan($start, $end);
+        $quickCreate = substr($src, $start, $end - $start);
 
         $this->assertStringNotContainsString(
             "'id_grupo'",
-            $src,
+            $quickCreate,
             'the quick-create payload must not resurrect the removed single-valued group key'
         );
-        $this->assertStringContainsString("'grouped' => false", $src);
+        $this->assertStringContainsString("'grouped' => false", $quickCreate);
     }
 }

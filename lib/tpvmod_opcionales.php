@@ -230,76 +230,127 @@ function tpvmod_build_opcional_item(object $opcional, float $pvpArticulo, string
 }
 
 /**
- * Fetch active opcionales for an article grouped for TPV selection.
+ * Opcionales de un artículo para el TPV, calculados por el configurador de
+ * catalogo_core (configurador-opcionales CFG-13): aplica reglas (ocultar,
+ * deshabilitar, requerir, preseleccionar), exclusivos y precio igual que el
+ * simulador de la ficha. `$seleccion` es la de la línea en curso
+ * (list<{id_grupo, id_opcional, cantidad}>) para que las reglas se recalculen.
  *
  * @return array{
- *   grupos: list<array{id: int, nombre: string, exclusivo: bool, obligatorio: bool, opcionales: list<array<string, mixed>>}>,
+ *   grupos: list<array{id: int, nombre: string, exclusivo: bool, obligatorio: bool, deshabilitado: bool, opcionales: list<array<string, mixed>>}>,
  *   sueltos: list<array<string, mixed>>,
- *   codfamilia: string
+ *   codfamilia: string,
+ *   errores?: list<array<string, mixed>>,
+ *   valido?: bool
  * }
  */
-function tpvmod_opcionales_for_articulo(string $referencia, float $pvpArticulo, ?string $codlista = null, ?array $plugins = null): array
-{
+function tpvmod_opcionales_for_articulo(
+    string $referencia,
+    float $pvpArticulo,
+    ?string $codlista = null,
+    ?array $plugins = null,
+    array $seleccion = []
+): array {
     if (!tpvmod_has_catalogo_core($plugins) || trim($referencia) === '') {
         return ['grupos' => [], 'sueltos' => [], 'codfamilia' => ''];
     }
 
-    require_once FS_FOLDER . '/plugins/catalogo_core/model/core/catalogo_articulo_opcional.php';
-    require_once FS_FOLDER . '/plugins/catalogo_core/model/core/catalogo_articulo_opcional_grupo.php';
-    require_once FS_FOLDER . '/plugins/catalogo_core/model/core/catalogo_opcional.php';
-    require_once FS_FOLDER . '/plugins/catalogo_core/model/core/catalogo_opcional_grupo.php';
+    require_once FS_FOLDER . '/plugins/catalogo_core/Services/ConfiguradorService.php';
 
     if ($codlista === null || $codlista === '') {
         $codlista = tpvmod_default_lista_precio();
     }
 
-    $grupoRel = new \FSFramework\model\catalogo_articulo_opcional_grupo();
-    $rel = new \FSFramework\model\catalogo_articulo_opcional();
+    $resultado = (new \FSFramework\Plugins\catalogo_core\Services\ConfiguradorService())
+        ->evaluar($referencia, $codlista, $seleccion, $pvpArticulo);
+
+    return tpvmod_payload_desde_configurador($resultado, tpvmod_articulo_codfamilia($referencia));
+}
+
+/**
+ * Traduce el resultado del configurador a la forma que espera el TPV. Lo oculto
+ * no se envía; los grupos sin opcionales visibles tampoco.
+ *
+ * @param array<string, mixed> $resultado ConfiguradorService::evaluar()
+ * @return array<string, mixed>
+ */
+function tpvmod_payload_desde_configurador(array $resultado, string $codfamilia): array
+{
+    $item = static function (array $o, ?array $grupo): array {
+        $texto = trim((string) ($o['descripcion'] ?? ''));
+
+        return [
+            'id' => (int) $o['id'],
+            'codigo' => (string) $o['codigo'],
+            'descripcion' => $texto !== '' ? $texto : trim((string) $o['nombre']),
+            'precio' => (float) $o['precio'],
+            'grupo_id' => $grupo === null ? null : (int) $grupo['id'],
+            'grupo_nombre' => $grupo === null ? null : (string) $grupo['nombre'],
+            'grupo_exclusivo' => $grupo !== null && (bool) $grupo['exclusivo'],
+            'obligatorio' => (bool) $o['obligatorio'],
+            'deshabilitado' => (bool) $o['deshabilitado'],
+            'preseleccionado' => (bool) $o['preseleccionado'],
+            'cantidad_min' => (int) $o['cantidad_min'],
+            'cantidad_max' => (int) $o['cantidad_max'],
+        ];
+    };
+
     $grupos = [];
-    $sueltos = [];
-
-    foreach ($grupoRel->get_grupos_from_articulo($referencia) as $grupo) {
-        $variantes = [];
-        foreach ($grupo->get_opcionales_activos() as $opcional) {
-            $variantes[] = tpvmod_build_opcional_item($opcional, $pvpArticulo, $codlista, $grupo, false);
-        }
-
-        if ($variantes === []) {
+    foreach ($resultado['grupos'] ?? [] as $g) {
+        if (empty($g['visible'])) {
             continue;
         }
-
+        $opcionales = [];
+        foreach ($g['opcionales'] as $o) {
+            if (!empty($o['visible'])) {
+                $opcionales[] = $item($o, $g);
+            }
+        }
+        if ($opcionales === []) {
+            continue;
+        }
         $grupos[] = [
-            'id' => (int) $grupo->id,
-            'nombre' => (string) $grupo->nombre,
-            'exclusivo' => (bool) $grupo->exclusivo,
-            'obligatorio' => (bool) $grupo->obligatorio_en_articulo,
-            'opcionales' => $variantes,
+            'id' => (int) $g['id'],
+            'nombre' => (string) $g['nombre'],
+            'exclusivo' => (bool) $g['exclusivo'],
+            'obligatorio' => (bool) $g['obligatorio'],
+            'deshabilitado' => (bool) $g['deshabilitado'],
+            'opcionales' => $opcionales,
         ];
     }
 
-    foreach ($rel->get_opcionales_sueltos_from_articulo($referencia) as $opcional) {
-        if (!$opcional->activo) {
-            continue;
+    $sueltos = [];
+    foreach ($resultado['sueltos'] ?? [] as $o) {
+        if (!empty($o['visible'])) {
+            $sueltos[] = $item($o, null);
         }
-
-        $sueltos[] = tpvmod_build_opcional_item(
-            $opcional,
-            $pvpArticulo,
-            $codlista,
-            null,
-            (bool) $opcional->obligatorio_en_articulo
-        );
     }
-
-    usort($grupos, static function (array $a, array $b): int {
-        return strcmp((string) $a['nombre'], (string) $b['nombre']);
-    });
 
     return [
         'grupos' => $grupos,
         'sueltos' => $sueltos,
-        'codfamilia' => tpvmod_articulo_codfamilia($referencia),
+        'codfamilia' => $codfamilia,
+        'errores' => $resultado['errores'] ?? [],
+        'valido' => (bool) ($resultado['valido'] ?? true),
     ];
+}
+
+/**
+ * `sel[<id_grupo>_<id_opcional>]` de la petición AJAX → selección del configurador.
+ *
+ * @param mixed $sel
+ * @return list<array{id_grupo: int, id_opcional: int, cantidad: int}>
+ */
+function tpvmod_seleccion_desde_request($sel): array
+{
+    $seleccion = [];
+    foreach (is_array($sel) ? $sel : [] as $clave => $cantidad) {
+        if (preg_match('/^(\d+)_(\d+)$/', (string) $clave, $m) === 1) {
+            $seleccion[] = ['id_grupo' => (int) $m[1], 'id_opcional' => (int) $m[2], 'cantidad' => max(0, (int) $cantidad)];
+        }
+    }
+
+    return $seleccion;
 }
 
 /**
@@ -473,42 +524,32 @@ function tpvmod_validate_obligatorios_post(array $post): array
         }
 
         if ($grupoId > 0) {
-            $selections[$parentRef]['grupos'][$grupoId] = true;
+            $selections[$parentRef]['grupos'][$grupoId][$opcionalId] = true;
         } else {
             $selections[$parentRef]['sueltos'][$opcionalId] = true;
         }
     }
 
+    // El TPV no lleva cantidad por opcional (la línea sigue a la del producto):
+    // se validan obligatorios, exclusivos y reglas, no rangos de cantidad.
+    $codigos = ['obligatorio_sin_elegir', 'exclusivo_multiple', 'no_disponible'];
     $errors = [];
     foreach (array_keys($productRefs) as $referencia) {
-        $payload = tpvmod_opcionales_for_articulo($referencia, 0.0);
-        $selected = $selections[$referencia] ?? ['grupos' => [], 'sueltos' => []];
-
-        foreach ($payload['grupos'] as $grupo) {
-            if (empty($grupo['obligatorio'])) {
-                continue;
+        $seleccion = [];
+        foreach ($selections[$referencia]['grupos'] ?? [] as $grupoId => $opcionales) {
+            foreach (array_keys($opcionales) as $opcionalId) {
+                $seleccion[] = ['id_grupo' => (int) $grupoId, 'id_opcional' => (int) $opcionalId, 'cantidad' => 1];
             }
-
-            $grupoId = (int) $grupo['id'];
-            if ($grupoId <= 0 || !empty($selected['grupos'][$grupoId])) {
-                continue;
-            }
-
-            $errors[] = 'Artículo ' . $referencia . ': debes elegir el grupo "' . $grupo['nombre'] . '".';
+        }
+        foreach (array_keys($selections[$referencia]['sueltos'] ?? []) as $opcionalId) {
+            $seleccion[] = ['id_grupo' => 0, 'id_opcional' => (int) $opcionalId, 'cantidad' => 1];
         }
 
-        foreach ($payload['sueltos'] as $suelto) {
-            if (empty($suelto['obligatorio'])) {
-                continue;
+        $payload = tpvmod_opcionales_for_articulo((string) $referencia, 0.0, null, null, $seleccion);
+        foreach ($payload['errores'] ?? [] as $error) {
+            if (in_array($error['codigo'], $codigos, true)) {
+                $errors[] = 'Artículo ' . $referencia . ': ' . $error['mensaje'];
             }
-
-            $opcionalId = (int) ($suelto['id'] ?? 0);
-            if ($opcionalId <= 0 || !empty($selected['sueltos'][$opcionalId])) {
-                continue;
-            }
-
-            $label = trim((string) ($suelto['descripcion'] ?? $suelto['codigo'] ?? ''));
-            $errors[] = 'Artículo ' . $referencia . ': debes elegir el opcional "' . $label . '".';
         }
     }
 

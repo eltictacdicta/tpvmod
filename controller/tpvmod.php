@@ -616,8 +616,12 @@ class tpvmod extends fs_controller
       }
       $pvp = (float) str_replace(',', '.', (string) ($pvpRaw ?? '0'));
 
+      // Selección actual de la línea: las reglas del configurador dependen de ella.
+      $sel = filter_input(INPUT_GET, 'sel', FILTER_UNSAFE_RAW, FILTER_REQUIRE_ARRAY);
+      $seleccion = tpvmod_seleccion_desde_request(is_array($sel) ? $sel : []);
+
       header('Content-Type: application/json; charset=utf-8');
-      echo json_encode(tpvmod_opcionales_for_articulo($referencia, $pvp));
+      echo json_encode(tpvmod_opcionales_for_articulo($referencia, $pvp, null, null, $seleccion));
       exit;
    }
 
