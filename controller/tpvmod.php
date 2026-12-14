@@ -38,6 +38,7 @@ require_once dirname(__DIR__) . '/lib/tpvmod_modules.php';
 require_once dirname(__DIR__) . '/lib/tpvmod_opcionales.php';
 require_once dirname(__DIR__) . '/lib/tpvmod_cliente_ajax.php';
 require_once dirname(__DIR__) . '/lib/tpvmod_opcionales_ajax.php';
+require_once dirname(__DIR__) . '/lib/tpvmod_tarifa.php';
 require_model('direccion_cliente.php');
 
 class tpvmod extends fs_controller
@@ -532,6 +533,9 @@ class tpvmod extends fs_controller
       $con_stock = isset($_POST['con_stock']);
       $this->results = $this->busca_articulos($this->query, 0, $codfamilia, $con_stock);
 
+      /// precio vigente: tarifa por defecto (la tarifa del grupo se aplica después, sobre él)
+      tpvmod_aplicar_precios_tarifa_defecto($this->results);
+
       /// añadimos el descuento y la cantidad
       $clientDiscounts = ['d1' => 0.0, 'd2' => 0.0, 'd3' => 0.0, 'd4' => 0.0];
       if( isset($_POST['codcliente']) )
@@ -599,6 +603,9 @@ class tpvmod extends fs_controller
       /// cambiamos la plantilla HTML
       $this->template = 'ajax/tpv_cambios_precios';
       $this->articulo = $this->articulo->get($_REQUEST['referencia4precios']);
+      if ($this->articulo) {
+         tpvmod_aplicar_precios_tarifa_defecto([$this->articulo]);
+      }
    }
 
    private function get_opcionales_articulo()
@@ -631,16 +638,20 @@ class tpvmod extends fs_controller
       $articulo = new articulo();
       $tarifa = new tarifa();
 
+      $base = $articulo->get($ref);
+      if(!$base)
+      {
+         return $tarlist;
+      }
+      tpvmod_aplicar_precios_tarifa_defecto([$base]);
+
       foreach($tarifa->all() as $tar)
       {
-         $art = $articulo->get($ref);
-         if($art)
-         {
-            $art->dtopor = 0;
-            $aux = array($art);
-            $tar->set_precios($aux);
-            $tarlist[] = $aux[0];
-         }
+         $art = clone $base;
+         $art->dtopor = 0;
+         $aux = array($art);
+         $tar->set_precios($aux);
+         $tarlist[] = $aux[0];
       }
 
       return $tarlist;
